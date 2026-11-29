@@ -1102,11 +1102,15 @@ export function Library({ onSelectTrack, onLoadToRoom, onPlaySpotifyTrack }: Lib
 
   const fetchTracks = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await fetch(`${base}/library?t=${Date.now()}`, {
         credentials: 'include',
       });
-      if (!res.ok) throw new Error('Failed to load Cloud Library');
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        throw new Error(errBody?.error || errBody?.message || `Failed to load Cloud Library (HTTP ${res.status})`);
+      }
       const data = await res.json();
       const tracksArray = Array.isArray(data) ? data : (data?.tracks ?? []);
       setTracks(tracksArray);
@@ -1126,7 +1130,7 @@ export function Library({ onSelectTrack, onLoadToRoom, onPlaySpotifyTrack }: Lib
     } catch { /* non-fatal */ }
   }, [base]);
 
-  useEffect(() => { fetchTracks(); fetchStorage(); }, [fetchTracks, fetchStorage]);
+  useEffect(() => { fetchTracks(); fetchStorage(); }, [fetchTracks, fetchStorage, user?.id, user?.isGuest]);
 
   const handlePlay = useCallback(async (track: R2Track) => {
     try {
@@ -1317,6 +1321,23 @@ export function Library({ onSelectTrack, onLoadToRoom, onPlaySpotifyTrack }: Lib
                       <p className="font-mono text-xs text-noir-dim tracking-widest uppercase">
                         Loading Cloud Library...
                       </p>
+                    </div>
+                  ) : error && tracks.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-20 gap-3 border border-dashed border-red-900/50 rounded-xl bg-red-950/10 px-4 text-center">
+                      <p className="text-3xl text-red-400">⚠</p>
+                      <p className="font-display text-lg text-red-300">
+                        Could not load Cloud Library
+                      </p>
+                      <p className="font-ui text-xs text-noir-ash max-w-md">
+                        {error}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => { fetchTracks(); fetchStorage(); }}
+                        className="mt-1 px-4 py-2 rounded-lg border border-accent-gold/50 text-accent-gold hover:bg-accent-gold/10 font-ui text-xs font-semibold transition-all cursor-pointer"
+                      >
+                        Retry
+                      </button>
                     </div>
                   ) : filtered.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-20 gap-3 border border-dashed border-noir-border rounded-xl">

@@ -20,17 +20,29 @@ function parseCookies(cookieHeader) {
   return list;
 }
 
+function getCookieSameSite(isProduction) {
+  const configured = (process.env.COOKIE_SAMESITE || '').trim();
+  if (configured) return configured;
+  const corsOrigin = (process.env.CORS_ORIGIN || '*').trim();
+  // Cross-origin deployments (separate frontend & backend domains) require SameSite=None over HTTPS
+  if (isProduction && corsOrigin !== '*') {
+    return 'None';
+  }
+  return 'Lax';
+}
+
 function setSessionCookie(res, userId) {
   const signedId = sign(userId);
   const isProduction = process.env.NODE_ENV === 'production';
+  const sameSite = getCookieSameSite(isProduction);
   const cookieOptions = [
     `${COOKIE_NAME}=${encodeURIComponent(signedId)}`,
     'Path=/',
     'HttpOnly',
-    'SameSite=Lax',
+    `SameSite=${sameSite}`,
     `Max-Age=${60 * 60 * 24 * 365}` // 1 year
   ];
-  if (isProduction) {
+  if (isProduction || sameSite.toLowerCase() === 'none') {
     cookieOptions.push('Secure');
   }
   res.setHeader('Set-Cookie', cookieOptions.join('; '));
@@ -38,14 +50,15 @@ function setSessionCookie(res, userId) {
 
 function clearSessionCookie(res) {
   const isProduction = process.env.NODE_ENV === 'production';
+  const sameSite = getCookieSameSite(isProduction);
   const cookieOptions = [
     `${COOKIE_NAME}=`,
     'Path=/',
     'HttpOnly',
-    'SameSite=Lax',
+    `SameSite=${sameSite}`,
     'Max-Age=0'
   ];
-  if (isProduction) {
+  if (isProduction || sameSite.toLowerCase() === 'none') {
     cookieOptions.push('Secure');
   }
   res.setHeader('Set-Cookie', cookieOptions.join('; '));
@@ -96,7 +109,16 @@ async function sessionMiddleware(req, res, next) {
     // Attach full user record for downstream checks (e.g., is_guest)
     try {
       const db = require('../db');
-      const user = await db.getUserById(userId);
+      let user = await db.getUserById(userId);
+      // If the user holds a valid signed cookie for a row that no longer exists (e.g., DB reset),
+      // recreate the guest user row so downstream foreign-keyed routes don't fail.
+      if (!user && !isNew) {
+        await db.pool.query(
+          'INSERT INTO users (id, created_at, is_guest) VALUES ($1, $2, true) ON CONFLICT (id) DO NOTHING',
+          [userId, Date.now()]
+        );
+        user = await db.getUserById(userId);
+      }
       req.user = user || null;
     } catch (e) {
       req.user = null;

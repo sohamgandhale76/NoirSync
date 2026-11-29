@@ -36,7 +36,24 @@ const server = http.createServer(app);
 // Trust first proxy (Render, Cloudflare, Heroku) for accurate protocol and client IP
 app.set('trust proxy', 1);
 
-const corsOrigin = process.env.CORS_ORIGIN || '*';
+const rawCorsOrigin = (process.env.CORS_ORIGIN || '*').trim();
+const allowedCorsOrigins = rawCorsOrigin === '*'
+  ? '*'
+  : rawCorsOrigin.split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean);
+
+// With credentials: true, Access-Control-Allow-Origin cannot be literal '*'
+const corsOrigin = allowedCorsOrigins === '*'
+  ? true
+  : (origin, callback) => {
+      if (!origin) return callback(null, true);
+      const normalized = origin.replace(/\/+$/, '');
+      if (allowedCorsOrigins.includes(normalized)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`Origin ${origin} not allowed by CORS`));
+    };
+
+const corsOriginLabel = rawCorsOrigin;
 const maxChunkMB = parseInt(process.env.MAX_CHUNK_SIZE_MB || '10', 10);
 
 // ─── Security & performance middleware ────────────────────────────────────
@@ -86,7 +103,7 @@ app.use('/api/catalog', sessionMiddleware, catalogRoutes);
 // ─── Socket.io ────────────────────────────────────────────────────────────
 
 const io = new Server(server, {
-  cors: { origin: corsOrigin, methods: ['GET', 'POST'] },
+  cors: { origin: corsOrigin, methods: ['GET', 'POST'], credentials: true },
   maxHttpBufferSize: maxChunkMB * 1024 * 1024,
   pingTimeout: 20_000,
   pingInterval: 25_000,
@@ -134,12 +151,39 @@ app.use((req, _res, next) => {
 
 // ─── Health check ─────────────────────────────────────────────────────────
 
-app.get('/health', (_req, res) => {
+let dbHealth = {
+  configured: Boolean(process.env.DATABASE_URL),
+  ready: false,
+  error: null,
+};
+
+app.get('/health', async (_req, res) => {
+  const { isR2Configured } = require('./r2');
+  let dbConnected = false;
+  let dbPingError = dbHealth.error;
+
+  if (process.env.DATABASE_URL) {
+    try {
+      await db.pool.query('SELECT 1');
+      dbConnected = true;
+      dbPingError = null;
+    } catch (err) {
+      dbPingError = err.message;
+    }
+  }
+
   res.json({
     status: 'ok',
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
     rooms: roomManager.rooms.size,
+    db: {
+      configured: Boolean(process.env.DATABASE_URL),
+      ready: dbHealth.ready && dbConnected,
+      connected: dbConnected,
+      error: dbPingError,
+    },
+    r2Configured: isR2Configured(),
   });
 });
 
@@ -1140,11 +1184,25 @@ async function startServer() {
   if (process.env.DATABASE_URL) {
     try {
       await db.initDb();
+      dbHealth.ready = true;
+      dbHealth.error = null;
     } catch (err) {
+      dbHealth.ready = false;
+      dbHealth.error = err.message;
       logger.error('Failed to initialize PostgreSQL schema — R2 library routes will not work', { error: err.message });
     }
   } else {
+    dbHealth.ready = false;
+    dbHealth.error = 'DATABASE_URL not set';
     logger.warn('DATABASE_URL not set — R2 library routes require a PostgreSQL database');
+  }
+
+  const { isR2Configured } = require('./r2');
+  if (!isR2Configured()) {
+    logger.warn('Cloudflare R2 credentials incomplete — set CF_ACCOUNT_ID (or S3_API), R2_ACCESS_KEY_ID, and R2_SECRET_ACCESS_KEY');
+  }
+  if (process.env.NODE_ENV === 'production' && !process.env.ENCRYPTION_KEY) {
+    logger.warn('ENCRYPTION_KEY not set in production — session cookies are unsigned and OAuth token encryption is disabled');
   }
 
   // Sync library catalog from Telegram cloud if active
@@ -1167,7 +1225,7 @@ async function startServer() {
     logger.info(`NoirSync server running`, {
       port: PORT,
       env: process.env.NODE_ENV || 'development',
-      cors: corsOrigin,
+      cors: corsOriginLabel,
     });
   });
 }

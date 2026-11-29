@@ -2,7 +2,7 @@
 // Caches the app shell for offline use.
 // Audio chunks are NOT cached (they're ephemeral streaming data).
 
-const CACHE_NAME = 'noirsync-shell-v2';
+const CACHE_NAME = 'noirsync-shell-v3';
 
 // App shell files to precache
 const SHELL_URLS = [
@@ -42,6 +42,10 @@ self.addEventListener('activate', (event) => {
 // ── Fetch: network-first for API/sockets, cache-first for shell ────────────
 self.addEventListener('fetch', (event) => {
   const { request } = event;
+  if (request.method !== 'GET') {
+    return;
+  }
+
   const url = new URL(request.url);
 
   // Never intercept cross-origin requests (e.g. Spotify SDK, CDN, Google Fonts, YouTube)
@@ -49,9 +53,10 @@ self.addEventListener('fetch', (event) => {
     return; // let browser handle external requests natively
   }
 
-  // Never intercept API, socket.io, or audio chunk requests
+  // Never intercept API, Cloud Library, socket.io, or audio chunk requests
   if (
     url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/library') ||
     url.pathname.startsWith('/socket.io') ||
     url.pathname.includes('/chunks/')
   ) {

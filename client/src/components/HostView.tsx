@@ -337,7 +337,9 @@ export function HostView({ roomId, displayName, onLeave, adapter }: Props) {
       if (isR2) {
         // 1. Authoritative R2 Cloud Library lyrics route
         try {
-          const lrcRes = await fetch(`${SERVER_URL || ''}/library/${roomState.libraryTrackId}/lyrics`);
+          const lrcRes = await fetch(`${SERVER_URL || ''}/library/${roomState.libraryTrackId}/lyrics`, {
+            credentials: 'include',
+          });
           if (lrcRes.ok) {
             const lrcText = await lrcRes.text();
             if (!active) return;
@@ -464,7 +466,9 @@ export function HostView({ roomId, displayName, onLeave, adapter }: Props) {
     if (track.source === 'r2') {
       // Authoritative R2 lyrics source
       try {
-        const lrcRes = await fetch(`${SERVER_URL || ''}/library/${track.id}/lyrics`);
+        const lrcRes = await fetch(`${SERVER_URL || ''}/library/${track.id}/lyrics`, {
+          credentials: 'include',
+        });
         if (lrcRes.ok) {
           const lrcText = await lrcRes.text();
           if (lrcText) {

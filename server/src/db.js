@@ -5,10 +5,31 @@
 const { Pool } = require('pg');
 const logger = require('./logger');
 
+function resolvePgSsl(connectionString) {
+  if (!connectionString) {
+    return process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false;
+  }
+  try {
+    const parsed = new URL(connectionString);
+    const sslMode = parsed.searchParams.get('sslmode');
+    if (sslMode === 'disable') return false;
+    if (sslMode === 'require' || sslMode === 'verify-ca' || sslMode === 'verify-full') {
+      return { rejectUnauthorized: false };
+    }
+    const isLocalHost = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (!isLocalHost && (process.env.NODE_ENV === 'production' || parsed.hostname.endsWith('.render.com'))) {
+      return { rejectUnauthorized: false };
+    }
+    return false;
+  } catch {
+    return process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false;
+  }
+}
+
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   // Render Postgres requires SSL in production
-  ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
+  ssl: resolvePgSsl(process.env.DATABASE_URL),
 });
 
 /**

@@ -7,12 +7,35 @@ const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 
 const STORAGE_LIMIT_BYTES = 9.5 * 1024 * 1024 * 1024; // 9.5 GB
 
+function resolveR2Endpoint() {
+  if (process.env.CF_ACCOUNT_ID) {
+    return `https://${process.env.CF_ACCOUNT_ID}.r2.cloudflarestorage.com`;
+  }
+  const rawEndpoint = process.env.R2_ENDPOINT || process.env.S3_API;
+  if (rawEndpoint) {
+    try {
+      return new URL(rawEndpoint.trim()).origin;
+    } catch {
+      return rawEndpoint.trim().replace(/\/+$/, '');
+    }
+  }
+  return undefined;
+}
+
+function isR2Configured() {
+  return Boolean(
+    resolveR2Endpoint() &&
+    process.env.R2_ACCESS_KEY_ID &&
+    process.env.R2_SECRET_ACCESS_KEY
+  );
+}
+
 const s3 = new S3Client({
   region: 'auto',
-  endpoint: `https://${process.env.CF_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+  endpoint: resolveR2Endpoint(),
   credentials: {
-    accessKeyId: process.env.R2_ACCESS_KEY_ID,
-    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
+    accessKeyId: process.env.R2_ACCESS_KEY_ID || '',
+    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || '',
   },
 });
 
@@ -182,6 +205,7 @@ function getUserLyricsKey(userId, trackId) {
 }
 
 module.exports = {
+  isR2Configured,
   uploadToR2,
   getStreamUrl,
   getObject,
